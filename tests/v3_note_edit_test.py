@@ -449,6 +449,31 @@ class NoteEditTest(unittest.TestCase):
         self.engine.note_edit(self.request(encrypt, encrypt + '\n' + encrypt, source))
         self.assertEqual(self.rule_counts(), {archive: 2, encrypt: 2})
 
+    def test_note_create_rejects_indexed_ids_before_writing(self):
+        derived_target = 'notes/derived.md'
+        derived_id = 'md-' + hashlib.sha256(derived_target.encode('utf-8')).hexdigest()[:24]
+        for target, record_id, metadata in (('notes/new.md', 'shared-id', {'id': 'shared-id'}),
+                                            (derived_target, derived_id, {})):
+            with self.subTest(metadata=metadata):
+                source = f'notes/{record_id}.md'
+                self.engine.note_create(source, 'Original', {'id': record_id})
+                original = (self.vault / source).read_bytes()
+                with self.engine.store._connect() as db:
+                    before = db.execute('SELECT payload FROM records WHERE id=?', (record_id,)).fetchone()
+                self.assertIsNotNone(before)
+                request = {'source': target, 'text': 'New', 'metadata': metadata, 'idempotency_key': record_id}
+                result = subprocess.run(self.command('note-create'), input=json.dumps(request),
+                                        text=True, encoding='utf-8', capture_output=True, timeout=30,
+                                        env=inherited_env())
+                with self.engine.store._connect() as db:
+                    after = db.execute('SELECT payload FROM records WHERE id=?', (record_id,)).fetchone()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(((self.vault / target).exists(), after == before), (False, True), result.stderr)
+                self.assertIn('note id already belongs to another source', result.stderr)
+                self.assertEqual((self.vault / source).read_bytes(), original)
+                self.assertFalse(list((self.state / 'markdown-journal').glob('*.json')))
+                self.assertFalse(list((self.vault / LOCAL_DIRECTORY / 'idempotency').glob('*.json')))
+
     def test_missing_read_and_create_do_not_overwrite(self):
         missing = {'source': 'project/Journal.md', 'exists': False, 'sha256': None, 'content': None}
         self.assertEqual(self.engine.note_read(missing['source']), missing)

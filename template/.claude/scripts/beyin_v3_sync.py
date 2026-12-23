@@ -2290,6 +2290,7 @@ class SyncEngine:
         text, redacted = self._protect(text)
         metadata, meta_redacted = self._protect_metadata(metadata)
         redacted += meta_redacted
+        record_id = metadata.get('id', 'md-' + _hash(source)[:24])
         intended = render(metadata, text+'\n')
         # Scan measures the final bytes, including frontmatter, redaction and
         # the terminating newline. Refuse before creating an idempotency record.
@@ -2313,11 +2314,13 @@ class SyncEngine:
                 db.execute('BEGIN IMMEDIATE')
                 if path.exists():
                     raise ValueError('source exists; preserve and edit deliberately')
+                row = db.execute('SELECT payload FROM records WHERE id=?', (record_id,)).fetchone()
+                if row and json.loads(row[0]).get('source') != source:
+                    raise RevisionConflict('note id already belongs to another source')
                 if idempotency_file:
                     _journal_idempotency(idempotency_file, journal, fingerprint, 'pending')
                 self._intent(source, None, intended, 'note')
             result = self.sync()
-            record_id = metadata.get('id', 'md-' + _hash(source)[:24])
             if self._source_issues(result, source, record_id):
                 raise RevisionConflict('note requires projection review')
             with self.store._connect() as db:

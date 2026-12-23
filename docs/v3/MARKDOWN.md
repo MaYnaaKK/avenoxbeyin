@@ -65,6 +65,8 @@ The local SQLite write lock serializes task/receipt transactions across processe
 
 ## Cooperative human-note writes
 
+`note-create` rejects an explicit or path-derived ID that the current index assigns to a different source before writing the new note or its journal. The existing record stays indexed.
+
 `note-read`, `note-edit`, `note-create`, companion bootstrap, `companion-compact` and note-intent recovery share the persistent vault-local `.beyin-note-write/writer.lock`. This also coordinates clients using different state directories. Integrations must delegate to `SyncEngine.note_read` / `note_edit`, or hold `beyin_v3_notes.vault_locked(vault)` from their first source read through their last replacement. A pre-replacement hash check without this shared lock leaves a lost-update window.
 
 The acquisition order is **note lock → companion lock (if needed) → state DB transaction (if needed)**. Ordinary writes acquire the note lock before any DB transaction and keep it through sync/readback. Compaction acquires it before reading the source/plan, existing archive and decision ledger, and releases it after all archive, ledger and live-note writes finish. Its existing `.beyin-compact.lock` remains an inner lock to serialize with older compact processes. No participating operation may acquire the companion lock first and then wait for the note lock.
