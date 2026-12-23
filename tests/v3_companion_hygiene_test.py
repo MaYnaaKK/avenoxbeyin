@@ -659,6 +659,24 @@ class HygieneCliTest(unittest.TestCase):
         self.assertEqual(found, [('## 2026-09-24 · A', '**Karar:** same'),
                                  ('## 2026-09-25 · B', '**Karar:** same')])
 
+    def test_checkpoint_card_decision_keeps_its_card_heading_through_a_body_heading(self):
+        owner, revision = 'a' * 64, 'b' * 64
+        card = (
+            '# Son oturum\n\n## 2026-09-24 18:00 · Yeni · a0000001\n- Yeni.\n\n'
+            f'## 2026-09-23 10:00 · Asıl kart · b0000002 <!-- beyin-checkpoint:{owner}:{revision} -->\n'
+            '## 2020-01-01 00:00 · Kart içindeki örnek başlık\n'
+            '**Karar:** Sentetik karar.\n' + FILLER * 15 + '\n'
+            f'<!-- /beyin-checkpoint:{owner} -->\n'
+        )
+        self.write('Last-Session.md', card)
+        companion_module.save_limits(self.state, {'Last-Session.md': 1000})
+        result = compact_module.compact(self.vault, self.state, now=NOW)
+        self.assertEqual(result['status'], 'compacted')
+        self.assertEqual(result['files']['Last-Session.md']['decisions_added'], 1)
+        ledger = (self.directory / 'Kararlar.md').read_text(encoding='utf-8')
+        self.assertIn('## 2026-09-23 10:00 · Asıl kart', ledger)
+        self.assertNotIn('## 2020-01-01', ledger)
+
     def test_decision_identity_preserves_equal_lines_from_distinct_cards_and_dedupes_retries(self):
         line = '  - **Karar:** Aynı söz farklı iki toplantıda söylendi.'
         first = [('## 2026-09-24 · kart A', line), ('## 2026-09-24 · kart A', line)]
