@@ -2229,6 +2229,31 @@ class SyncEngine:
             'for other Markdown files use note-edit with expected_sha256: null and content'
         )
 
+    def _check_note_id_owner(self, db, source, record_id):
+        row = db.execute('SELECT payload FROM records WHERE id=?', (record_id,)).fetchone()
+        owner = json.loads(row[0]).get('source') if row else None
+        if owner is None or owner == source:
+            return
+
+        # The index can lag a deletion or an Obsidian rename. Refuse on
+        # unreadable owners, and scan only when the old path has lost the ID.
+        try:
+            path = self._path(owner)
+            info = path.stat(follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_reparse_tag', 0):
+                raise ValueError('indexed owner is not a regular source')
+            _, metadata, _, _ = self._read_source(path, info)
+            still_owned = metadata.get('id', 'md-' + _hash(owner)[:24]) == record_id
+        except FileNotFoundError:
+            still_owned = False
+        except (OSError, ValueError, RecursionError):
+            still_owned = True
+        if not still_owned:
+            self._scan()
+            still_owned = record_id in self.source_ids.values()
+        if still_owned:
+            raise RevisionConflict('note id already belongs to another source')
+
     def note_create(self, source, text, metadata=None, idempotency_key=None, evidence_refs=None):
         if _MODULE_DIR not in sys.path:
             sys.path.insert(0, _MODULE_DIR)
@@ -2314,9 +2339,7 @@ class SyncEngine:
                 db.execute('BEGIN IMMEDIATE')
                 if path.exists():
                     raise ValueError('source exists; preserve and edit deliberately')
-                row = db.execute('SELECT payload FROM records WHERE id=?', (record_id,)).fetchone()
-                if row and json.loads(row[0]).get('source') != source:
-                    raise RevisionConflict('note id already belongs to another source')
+                self._check_note_id_owner(db, source, record_id)
                 if idempotency_file:
                     _journal_idempotency(idempotency_file, journal, fingerprint, 'pending')
                 self._intent(source, None, intended, 'note')

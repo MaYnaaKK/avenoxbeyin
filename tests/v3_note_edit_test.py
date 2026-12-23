@@ -474,6 +474,46 @@ class NoteEditTest(unittest.TestCase):
                 self.assertFalse(list((self.state / 'markdown-journal').glob('*.json')))
                 self.assertFalse(list((self.vault / LOCAL_DIRECTORY / 'idempotency').glob('*.json')))
 
+    def test_note_create_accepts_stale_index_owner(self):
+        for change in ('deleted', 'renamed-and-rekeyed', 'rekeyed'):
+            with self.subTest(change=change):
+                record_id = 'shared-' + change
+                source = 'notes/old-' + change + '.md'
+                target = 'notes/new-' + change + '.md'
+                self.engine.note_create(source, 'Original', {'id': record_id})
+                old = self.vault / source
+                if change == 'deleted':
+                    old.unlink()
+                else:
+                    if change == 'renamed-and-rekeyed':
+                        old = old.rename(old.with_name('moved.md'))
+                    old.write_bytes(old.read_bytes().replace(record_id.encode(), b'other-id'))
+                result = self.run_cli('note-create', {'source': target, 'text': 'New',
+                                                      'metadata': {'id': record_id}})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)['status'], 'succeeded')
+                self.assertIn(record_id.encode(), (self.vault / target).read_bytes())
+
+    def test_note_create_refuses_renamed_owner_with_same_id(self):
+        self.engine.note_create('notes/old.md', 'Original', {'id': 'shared-id'})
+        (self.vault / 'notes/old.md').rename(self.vault / 'notes/moved.md')
+        result = self.run_cli('note-create', {'source': 'notes/new.md', 'text': 'New',
+                                              'metadata': {'id': 'shared-id'}})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('note id already belongs to another source', result.stderr)
+        self.assertFalse((self.vault / 'notes/new.md').exists())
+
+    def test_note_edit_create_refuses_live_index_owner_before_writing(self):
+        self.engine.note_create('notes/old.md', 'Original', {'id': 'shared-id'})
+        target = 'notes/new.md'
+        result = self.run_cli('note-edit', {'source': target, 'expected_sha256': None,
+                                            'content': '---\nid: shared-id\n---\nNew',
+                                            'idempotency_key': 'collision-edit'})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertFalse((self.vault / target).exists(), result.stderr)
+        self.assertIn('note id already belongs to another source', result.stdout)
+        self.assertFalse(list((self.vault / LOCAL_DIRECTORY / 'idempotency').glob('*.json')))
+
     def test_missing_read_and_create_do_not_overwrite(self):
         missing = {'source': 'project/Journal.md', 'exists': False, 'sha256': None, 'content': None}
         self.assertEqual(self.engine.note_read(missing['source']), missing)

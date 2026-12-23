@@ -65,7 +65,7 @@ The local SQLite write lock serializes task/receipt transactions across processe
 
 ## Cooperative human-note writes
 
-`note-create` rejects an explicit or path-derived ID that the current index assigns to a different source before writing the new note or its journal. The existing record stays indexed.
+`note-create` and a creating `note-edit` check explicit and path-derived IDs before writing an indexed note or its journal. When the index points to a different source, the writer checks the current Markdown. A deleted source frees its ID if no indexed Markdown still uses it. A renamed source that keeps its ID still blocks reuse.
 
 `note-read`, `note-edit`, `note-create`, companion bootstrap, `companion-compact` and note-intent recovery share the persistent vault-local `.beyin-note-write/writer.lock`. This also coordinates clients using different state directories. Integrations must delegate to `SyncEngine.note_read` / `note_edit`, or hold `beyin_v3_notes.vault_locked(vault)` from their first source read through their last replacement. A pre-replacement hash check without this shared lock leaves a lost-update window.
 

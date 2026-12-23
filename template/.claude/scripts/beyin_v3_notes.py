@@ -364,6 +364,7 @@ def _human(text):
     kind = str(metadata.get('kind', '')).casefold()
     if kind in ('task', 'receipt', 'receipt-index') or metadata.get('generated'):
         raise _managed_source({'receipt-index': 'view'}.get(kind, kind if kind in _MANAGED else 'generated'))
+    return metadata
 
 
 def _refuse_tracked_view(engine, source):
@@ -1126,7 +1127,7 @@ def _apply(engine, request, committed, finalize=None):
                 if new != old:  # An exact no-op leaves the matched bytes, line endings included.
                     start, end = matches[0]
                     text = _replace_anchor(text, start, end, new, crlf)
-        _human(text)  # Do not create a managed source or convert a human note into one.
+        metadata = _human(text)  # Do not create a managed source or convert a human note into one.
         updated = text.encode('utf-8')  # Keeps BOM and untouched CRLF bytes exactly.
         if updated == raw:
             res = {'status': 'unchanged', 'source': source, 'sha256': actual}
@@ -1145,6 +1146,11 @@ def _apply(engine, request, committed, finalize=None):
         # reject a secret-bearing result instead of silently rewriting its anchors.
         if engine._protect(text)[1]:
             raise ValueError('secret_filter rejected note-edit content; remove secrets before retrying')
+        if raw is None and not _index_excluded(engine, source):
+            record_id = metadata.get('id', 'md-' + _hash(source.encode('utf-8'))[:24])
+            if isinstance(record_id, str):
+                with engine.store._connect() as db:
+                    engine._check_note_id_owner(db, source, record_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         path = source_path(engine, source)
         with staged_note(path, updated, expected_exists=raw is not None) as publish:
