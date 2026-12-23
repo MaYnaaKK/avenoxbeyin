@@ -677,6 +677,21 @@ class HygieneCliTest(unittest.TestCase):
         self.assertIn('## 2026-09-23 10:00 · Asıl kart', ledger)
         self.assertNotIn('## 2020-01-01', ledger)
 
+    def test_threads_decision_keeps_its_heading_inside_copied_checkpoint(self):
+        owner, revision = 'a' * 64, 'b' * 64
+        self.write('Threads.md', (
+            '# Threads\n\n## Active Threads\n\n'
+            f'## 2026-09-23 10:00 · Kopyalanan kart · b0000002 <!-- beyin-checkpoint:{owner}:{revision} -->\n'
+            '## Closed Threads\n\n### Gerçek başlık\n'
+            '**Karar:** Sentetik karar.\n' + FILLER * 15 + '\n'
+            f'<!-- /beyin-checkpoint:{owner} -->\n'
+        ))
+        companion_module.save_limits(self.state, {'Threads.md': 1000})
+        result = compact_module.compact(self.vault, self.state, now=NOW)
+        self.assertEqual(result['files']['Threads.md']['decisions_added'], 1)
+        ledger = (self.directory / 'Kararlar.md').read_text(encoding='utf-8')
+        self.assertIn('### Gerçek başlık', ledger)
+
     def test_decision_identity_preserves_equal_lines_from_distinct_cards_and_dedupes_retries(self):
         line = '  - **Karar:** Aynı söz farklı iki toplantıda söylendi.'
         first = [('## 2026-09-24 · kart A', line), ('## 2026-09-24 · kart A', line)]
